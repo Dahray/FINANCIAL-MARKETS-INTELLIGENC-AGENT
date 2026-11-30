@@ -123,7 +123,7 @@ def tool_compute_all_market_metrics(
                 prices=[float(r.value) for r in rows],
                 symbol=sym,
             )
-            latest_row = rows[-1]
+            latest_row = live_rows[-1] if live_rows else rows[-1]
             fresh = compute_freshness_assessment(
                 indicator_key=sym,
                 publication_date=latest_row.publication_date,
@@ -131,6 +131,12 @@ def tool_compute_all_market_metrics(
                 is_archival_baseline=bool(latest_row.is_archival_baseline),
             )
             d = perf.to_dict()
+            if live_rows and len(live_rows) < 5:
+                d["latest_price"] = round(float(latest_row.value), 4)
+                d["latest_date"] = latest_row.publication_date.strftime("%Y-%m-%d")
+                if len(live_rows) >= 2 and float(live_rows[-2].value) > 0:
+                    prev_v = float(live_rows[-2].value)
+                    d["return_1d_pct"] = round(((float(latest_row.value) - prev_v) / prev_v) * 100.0, 4)
             d["indicator_name"] = latest_row.indicator_name
             d["asset_class"] = latest_row.asset_class
             d["market_region"] = latest_row.market_region
@@ -142,6 +148,31 @@ def tool_compute_all_market_metrics(
             d["age_days"] = fresh["age_days"]
             d["stale_warning"] = fresh["stale_warning"]
             results[sym] = d
+        elif live_rows:
+            latest_row = live_rows[-1]
+            fresh = compute_freshness_assessment(
+                indicator_key=sym,
+                publication_date=latest_row.publication_date,
+                effective_date=latest_row.effective_date,
+                is_archival_baseline=False,
+            )
+            results[sym] = {
+                "symbol": sym,
+                "latest_price": round(float(latest_row.value), 4),
+                "latest_date": latest_row.publication_date.strftime("%Y-%m-%d"),
+                "return_1d_pct": None,
+                "return_1m_pct": None,
+                "indicator_name": latest_row.indicator_name,
+                "asset_class": latest_row.asset_class,
+                "market_region": latest_row.market_region,
+                "currency_or_unit": latest_row.currency_or_unit,
+                "source_tier": latest_row.source_tier,
+                "source_url": latest_row.source_url or "",
+                "is_archival_baseline": False,
+                "freshness_status": fresh["freshness_status"],
+                "age_days": fresh["age_days"],
+                "stale_warning": fresh["stale_warning"],
+            }
     return results
 
 
