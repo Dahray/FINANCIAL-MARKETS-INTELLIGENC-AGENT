@@ -290,8 +290,8 @@ class IngestionService:
 
 
             exists = db.execute(
-                select(MarketTimeseries.id).where(MarketTimeseries.dedup_hash == dedup_hash)
-            ).scalar_one_or_none()
+                select(MarketTimeseries.id).where(MarketTimeseries.dedup_hash == dedup_hash).limit(1)
+            ).scalars().first()
             if exists:
                 skipped_duplicates += 1
                 continue
@@ -364,8 +364,8 @@ class IngestionService:
             )
 
             exists = db.execute(
-                select(YieldCurvePoint.id).where(YieldCurvePoint.dedup_hash == dedup_hash)
-            ).scalar_one_or_none()
+                select(YieldCurvePoint.id).where(YieldCurvePoint.dedup_hash == dedup_hash).limit(1)
+            ).scalars().first()
             if exists:
                 skipped_duplicates += 1
                 continue
@@ -435,8 +435,8 @@ class IngestionService:
             )
 
             exists = db.execute(
-                select(MacroIndicator.id).where(MacroIndicator.dedup_hash == dedup_hash)
-            ).scalar_one_or_none()
+                select(MacroIndicator.id).where(MacroIndicator.dedup_hash == dedup_hash).limit(1)
+            ).scalars().first()
             if exists:
                 skipped_duplicates += 1
                 continue
@@ -511,8 +511,8 @@ class IngestionService:
             )
 
             existing_sr = db.execute(
-                select(SourceRegister).where(SourceRegister.canonical_hash == canonical_hash)
-            ).scalar_one_or_none()
+                select(SourceRegister).where(SourceRegister.canonical_hash == canonical_hash).limit(1)
+            ).scalars().first()
             if existing_sr:
                 skipped_duplicates += 1
                 added_ids.append(existing_sr.id)
