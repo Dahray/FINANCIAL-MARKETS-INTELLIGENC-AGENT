@@ -146,13 +146,14 @@ def persist_graph_outputs_to_db(
     - WeeklyReport (all 16 sections + 5 Strategic Questions)
     """
     now_utc = datetime.now(timezone.utc)
+    valid_source_id_set = set(state.get("valid_source_ids") or [])
     default_source_id = state["valid_source_ids"][0] if state.get("valid_source_ids") else None
 
     # 1. Persist 11-Question Market Developments
     for dev in state.get("developments_11q", []):
         existing_dev = db.execute(
-            select(MarketDevelopment).where(MarketDevelopment.headline == dev["headline"])
-        ).scalar_one_or_none()
+            select(MarketDevelopment).where(MarketDevelopment.headline == dev["headline"]).limit(1)
+        ).scalars().first()
         if not existing_dev:
             md = MarketDevelopment(
                 headline=dev["headline"],
@@ -186,11 +187,12 @@ def persist_graph_outputs_to_db(
         comp_id = comp_map.get(ce["competitor_name"]) or (
             next(iter(comp_map.values())) if comp_map else None
         )
-        src_id = ce.get("source_register_id") or default_source_id
+        raw_src_id = ce.get("source_register_id")
+        src_id = raw_src_id if raw_src_id in valid_source_id_set else default_source_id
         if comp_id and src_id:
             existing_ce = db.execute(
-                select(CompetitorEvent).where(CompetitorEvent.title == ce["title"])
-            ).scalar_one_or_none()
+                select(CompetitorEvent).where(CompetitorEvent.title == ce["title"]).limit(1)
+            ).scalars().first()
             if not existing_ce:
                 db.add(
                     CompetitorEvent(
@@ -209,11 +211,12 @@ def persist_graph_outputs_to_db(
 
     # 3. Persist Regulatory Events (Agent 5)
     for re_item in state.get("agent_5_regulatory_output", {}).get("regulatory_events", []):
-        src_id = re_item.get("source_register_id") or default_source_id
+        raw_src_id = re_item.get("source_register_id")
+        src_id = raw_src_id if raw_src_id in valid_source_id_set else default_source_id
         if src_id:
             existing_re = db.execute(
-                select(RegulatoryEvent).where(RegulatoryEvent.title == re_item["title"])
-            ).scalar_one_or_none()
+                select(RegulatoryEvent).where(RegulatoryEvent.title == re_item["title"]).limit(1)
+            ).scalars().first()
             if not existing_re:
                 db.add(
                     RegulatoryEvent(
@@ -236,8 +239,8 @@ def persist_graph_outputs_to_db(
     # 4. Persist Investment & Strategic Business Opportunities (Agents 3 & 7)
     for opp in state.get("opportunity_radar_items", []):
         existing_opp = db.execute(
-            select(Opportunity).where(Opportunity.title == opp["title"])
-        ).scalar_one_or_none()
+            select(Opportunity).where(Opportunity.title == opp["title"]).limit(1)
+        ).scalars().first()
         if not existing_opp:
             db.add(
                 Opportunity(
