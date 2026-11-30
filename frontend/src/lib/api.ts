@@ -70,17 +70,39 @@ export async function apiFetch<T>(
     headers["Authorization"] = `Bearer ${token}`;
   }
 
-  const response = await fetch(`${API_BASE_URL}${endpoint}`, {
-    ...options,
-    headers,
-  });
+  const isGet = !options.method || options.method.toUpperCase() === "GET";
+  const maxAttempts = isGet ? 3 : 1;
+  let lastError: unknown = null;
 
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(`API Error (${response.status}): ${errorText}`);
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const response = await fetch(`${API_BASE_URL}${endpoint}`, {
+        ...options,
+        headers,
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        if (isGet && [502, 503, 504].includes(response.status) && attempt < maxAttempts) {
+          await new Promise((r) => setTimeout(r, 900 * attempt));
+          continue;
+        }
+        throw new Error(`API Error (${response.status}): ${errorText}`);
+      }
+      return (await response.json()) as T;
+    } catch (err) {
+      lastError = err;
+      if (isGet && attempt < maxAttempts) {
+        await new Promise((r) => setTimeout(r, 900 * attempt));
+        continue;
+      }
+      throw lastError;
+    }
   }
-  return (await response.json()) as T;
+  throw lastError;
 }
+
+let overviewInFlight: Promise<any> | null = null;
 
 export const fmipApi = {
   login: async (email: string, password: string) => {
@@ -96,7 +118,20 @@ export const fmipApi = {
     return res;
   },
 
-  getOverviewDashboard: () => apiFetch<any>("/overview/dashboard"),
+  getOverviewDashboard: (refresh = false) => {
+    if (!refresh && overviewInFlight) {
+      return overviewInFlight;
+    }
+    const p = apiFetch<any>(`/overview/dashboard${refresh ? "?refresh=true" : ""}`).finally(
+      () => {
+        if (overviewInFlight === p) overviewInFlight = null;
+      }
+    );
+    if (!refresh) {
+      overviewInFlight = p;
+    }
+    return p;
+  },
 
   getMarketTimeseries: (symbol: string, limit = 60) =>
     apiFetch<any[]>(

@@ -42,23 +42,25 @@ export default function OverviewPage() {
   const [data, setData] = useState<any>(null);
   const [whatChanged, setWhatChanged] = useState<any>(null);
   const [loading, setLoading] = useState(false);
+  const [apiError, setApiError] = useState<string | null>(null);
   const [selectedDevIdx, setSelectedDevIdx] = useState(0);
 
-  const loadDashboard = async () => {
+  const loadDashboard = async (forceRefresh = false) => {
+    setApiError(null);
     try {
       const [res, diff] = await Promise.all([
-        fmipApi.getOverviewDashboard(),
+        fmipApi.getOverviewDashboard(forceRefresh),
         fmipApi.getWhatChanged().catch(() => null),
       ]);
       setData(res);
       if (diff) setWhatChanged(diff);
-    } catch {
-      // Backend offline
+    } catch (err: any) {
+      setApiError(err?.message || "Unable to reach live backend API.");
     }
   };
 
   useEffect(() => {
-    loadDashboard();
+    loadDashboard(false);
   }, []);
 
   const handleRunCycle = async () => {
@@ -66,9 +68,9 @@ export default function OverviewPage() {
     try {
       await fmipApi.runLiveVerificationAudit(true).catch(() => null);
       await fmipApi.generateWeeklyReport();
-      await loadDashboard();
-    } catch {
-      // ignore
+      await loadDashboard(true);
+    } catch (err: any) {
+      setApiError(err?.message || "Live refresh encountered an error.");
     } finally {
       setLoading(false);
     }
@@ -115,6 +117,20 @@ export default function OverviewPage() {
 
   return (
     <div className="space-y-6">
+      {apiError && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/40 bg-amber-950/40 px-4 py-3 text-xs text-amber-200">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0" />
+            <span>Live API connection issue: {apiError}</span>
+          </div>
+          <button
+            onClick={() => loadDashboard(false)}
+            className="rounded border border-amber-500/50 bg-amber-500/20 px-3 py-1 font-semibold text-amber-100 hover:bg-amber-500/30"
+          >
+            Retry Live API
+          </button>
+        </div>
+      )}
       {/* Page Title & Action Bar */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>

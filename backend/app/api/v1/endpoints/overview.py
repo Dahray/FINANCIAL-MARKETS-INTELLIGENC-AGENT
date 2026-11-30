@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict
+import time
+from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -21,9 +22,20 @@ from app.models.report import EditorialReview, WeeklyReport
 
 router = APIRouter(prefix="/overview", tags=["Executive Overview & 5 Core Questions"])
 
+_OVERVIEW_CACHE_TTL_SECONDS = 30.0
+_overview_cache: Dict[str, Any] = {"ts": 0.0, "payload": None}
+
+
+def invalidate_overview_cache() -> None:
+    _overview_cache["ts"] = 0.0
+    _overview_cache["payload"] = None
+
 
 @router.get("/dashboard")
-def get_executive_overview(db: Session = Depends(get_db)) -> Dict[str, Any]:
+def get_executive_overview(
+    refresh: bool = Query(default=False, description="Bypass short 30s live response cache"),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
     """
     Consolidate the Executive Overview dashboard payload:
     - Market summary & major movements
@@ -32,9 +44,19 @@ def get_executive_overview(db: Session = Depends(get_db)) -> Dict[str, Any]:
     - Top ranked opportunities
     - Emerging risks & latest weekly report
     """
+    now_mono = time.monotonic()
+    cached: Optional[Dict[str, Any]] = _overview_cache.get("payload")
+    if (
+        not refresh
+        and cached is not None
+        and (now_mono - float(_overview_cache.get("ts", 0.0))) < _OVERVIEW_CACHE_TTL_SECONDS
+    ):
+        return cached
+
     latest_report = (
         db.execute(select(WeeklyReport).order_by(WeeklyReport.published_at.desc()).limit(1))
-        .scalar_one_or_none()
+        .scalars()
+        .first()
     )
     if latest_report is None:
         latest_report, _ = run_full_multi_agent_research_cycle(db)
@@ -63,10 +85,11 @@ def get_executive_overview(db: Session = Depends(get_db)) -> Dict[str, Any]:
         db.execute(
             select(EditorialReview).order_by(EditorialReview.reviewed_at.desc()).limit(1)
         )
-        .scalar_one_or_none()
+        .scalars()
+        .first()
     )
 
-    return {
+    payload = {
         "latest_report_summary": {
             "id": latest_report.id,
             "report_code": latest_report.report_code,
@@ -137,3 +160,6 @@ def get_executive_overview(db: Session = Depends(get_db)) -> Dict[str, Any]:
             else None
         ),
     }
+    _overview_cache["ts"] = time.monotonic()
+    _overview_cache["payload"] = payload
+    return payload
