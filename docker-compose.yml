@@ -65,6 +65,7 @@ services:
     volumes:
       - ./backend:/app
       - ./storage:/app/storage
+      - ./secrets:/app/secrets:ro
     depends_on:
       db:
         condition: service_healthy
@@ -96,6 +97,7 @@ services:
     volumes:
       - ./backend:/app
       - ./storage:/app/storage
+      - ./secrets:/app/secrets:ro
     depends_on:
       db:
         condition: service_healthy
@@ -117,7 +119,9 @@ services:
     container_name: fmip_frontend
     restart: unless-stopped
     environment:
-      NEXT_PUBLIC_API_BASE_URL: http://localhost:${BACKEND_PORT:-8000}/api/v1
+      NEXT_PUBLIC_API_BASE_URL: /api/v1
+      INTERNAL_API_ORIGIN: http://backend:8000
+      INTERNAL_API_BASE_URL: http://backend:8000/api/v1
     ports:
       - "3000:3000"
     depends_on:

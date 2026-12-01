@@ -1,0 +1,18 @@
+{$SITE_ADDRESS::80} {
+    encode gzip zstd
+
+    # Direct reverse proxy for FastAPI backend endpoints
+    handle /api/v1/* {
+        reverse_proxy backend:8000
+    }
+
+    handle /backend-health {
+        rewrite * /health
+        reverse_proxy backend:8000
+    }
+
+    # All dashboard pages & assets served by Next.js Orange Frontend
+    handle {
+        reverse_proxy frontend:3000
+    }
+}

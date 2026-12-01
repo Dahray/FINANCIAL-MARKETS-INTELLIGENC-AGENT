@@ -1,0 +1,66 @@
+# ==============================================================================
+# FMIP Production Override for Oracle Cloud / Linux VPS (24/7 Hardened Stack)
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile full up -d --build
+# ==============================================================================
+
+services:
+  db:
+    ports: !override
+      - "127.0.0.1:5432:5432"
+
+  redis:
+    ports: !override
+      - "127.0.0.1:6379:6379"
+
+  backend:
+    environment:
+      APP_ENV: production
+    volumes: !override
+      - ./storage:/app/storage
+      - ./secrets:/app/secrets:ro
+    ports: !override
+      - "127.0.0.1:8000:8000"
+
+  worker:
+    environment:
+      APP_ENV: production
+    volumes: !override
+      - ./storage:/app/storage
+      - ./secrets:/app/secrets:ro
+
+  frontend:
+    ports: !override
+      - "127.0.0.1:3000:3000"
+
+  n8n:
+    environment:
+      FMIP_BACKEND_URL: http://backend:8000
+      N8N_SECURE_COOKIE: "false"
+    ports: !override
+      - "127.0.0.1:5678:5678"
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: fmip_caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+    volumes:
+      - ./docker/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - fmip_caddy_data:/data
+      - fmip_caddy_config:/config
+    depends_on:
+      - frontend
+      - backend
+    networks:
+      - fmip_network
+    profiles:
+      - full
+
+volumes:
+  fmip_caddy_data:
+  fmip_caddy_config:
