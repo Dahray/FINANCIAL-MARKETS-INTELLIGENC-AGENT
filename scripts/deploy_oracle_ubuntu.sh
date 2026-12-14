@@ -33,8 +33,8 @@ fi
 # 2. Open ports 80 & 443 in Oracle Ubuntu iptables (required in addition to OCI Security List)
 echo "[2/7] Configuring Oracle Ubuntu firewall (ports 80 & 443 open; DB/Redis/n8n locked private)..."
 if command -v iptables >/dev/null 2>&1; then
-  sudo iptables -C INPUT -p tcp --dport 80 -j ACCEPT 2>/dev/null || sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 80 -j ACCEPT
-  sudo iptables -C INPUT -p tcp --dport 443 -j ACCEPT 2>/dev/null || sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 443 -j ACCEPT
+  sudo iptables -C INPUT -p tcp --dport 80 -j ACCEPT 2>/dev/null || sudo iptables -I INPUT 1 -m state --state NEW -p tcp --dport 80 -j ACCEPT
+  sudo iptables -C INPUT -p tcp --dport 443 -j ACCEPT 2>/dev/null || sudo iptables -I INPUT 1 -m state --state NEW -p tcp --dport 443 -j ACCEPT
   if command -v netfilter-persistent >/dev/null 2>&1; then
     sudo netfilter-persistent save || true
   fi

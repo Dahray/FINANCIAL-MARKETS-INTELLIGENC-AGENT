@@ -87,6 +87,8 @@ services:
     container_name: fmip_worker
     restart: unless-stopped
     command: ["python", "-m", "app.workers.runner"]
+    healthcheck:
+      disable: true
     env_file:
       - .env
     environment:
