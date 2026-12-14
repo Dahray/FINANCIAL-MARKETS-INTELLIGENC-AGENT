@@ -93,15 +93,18 @@ class InstitutionalMarketResearchAssembler:
             .scalars()
             .all()
         )
-        rows = list(live_rows) if len(live_rows) >= 2 else list(
-            db.execute(
-                select(MarketTimeseries)
-                .where(MarketTimeseries.symbol == symbol)
-                .order_by(MarketTimeseries.publication_date.asc())
+        if live_rows:
+            rows = list(live_rows)
+        else:
+            rows = list(
+                db.execute(
+                    select(MarketTimeseries)
+                    .where(MarketTimeseries.symbol == symbol)
+                    .order_by(MarketTimeseries.publication_date.asc())
+                )
+                .scalars()
+                .all()
             )
-            .scalars()
-            .all()
-        )
         # Deduplicate by date (keep latest row for each date)
         by_date: Dict[str, MarketTimeseries] = {}
         for r in rows:

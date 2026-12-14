@@ -198,9 +198,9 @@ def generate_verified_report_charts(
             ax.set_xlabel("Maturity Tenor (Years)", fontsize=8, color=SLATE)
             _apply_institutional_style(
                 ax,
-                "Nigeria Sovereign Fixed-Income Curve: Live CBN NTB, OMO & FGN Benchmarks",
+                "Nigeria Sovereign Curve: Live CBN NTB, OMO & FGN Benchmarks",
                 "Yield / Stop Rate (%)",
-                "Source: Central Bank of Nigeria (GetAllSecuritiesNTB & GetAllSecuritiesOMO) + Sovereign Curve | Units: % p.a. | Basis: Primary Stop / Benchmark Yields",
+                "Source: CBN (NTB & OMO Auctions) + FGN Curve | Units: % p.a. | Basis: Primary Stop / Yield",
             )
             ax.legend(loc="best", fontsize=7.2, frameon=False)
             fig.tight_layout(rect=[0, 0.05, 1, 1])
@@ -231,9 +231,9 @@ def generate_verified_report_charts(
             ax.set_xlim(0, max(yields) * 1.18)
             _apply_institutional_style(
                 ax,
-                "Global 10-Year Government Bond Yields Comparison (Developed vs Emerging Markets)",
+                "Global 10-Year Sovereign Bond Yields (Developed vs EM)",
                 "",
-                "Source: St. Louis Fed FRED & OECD Tier-1 | Units: % per annum | Basis: 10-Year Sovereign Benchmark Yield",
+                "Source: St. Louis Fed FRED & OECD Tier-1 | Units: % p.a. | Basis: 10Y Sovereign Yield",
             )
             ax.set_xlabel("10-Year Sovereign Yield (%)", fontsize=8, color=SLATE)
             fig.tight_layout(rect=[0, 0.05, 1, 1])

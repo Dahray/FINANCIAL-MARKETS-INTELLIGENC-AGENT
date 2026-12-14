@@ -27,16 +27,25 @@ from app.quant.valuation import (
 
 def load_source_register_ledger(db: Session, limit: int = 50) -> List[Dict[str, Any]]:
     """Return verified entries from `source_register` for traceable citation binding."""
-    rows = (
+    all_rows = (
         db.execute(
             select(SourceRegister)
-            .where(SourceRegister.verification_status == "VERIFIED")
+            .where(
+                SourceRegister.verification_status == "VERIFIED",
+                ~SourceRegister.publication_title.ilike("Test Ingest%"),
+                ~SourceRegister.publication_title.ilike("%27.50%"),
+            )
             .order_by(SourceRegister.publication_date.desc())
-            .limit(limit)
+            .limit(limit * 2)
         )
         .scalars()
         .all()
     )
+    live_rows = [
+        r for r in all_rows
+        if (r.reliability_classification or "").upper() != "ARCHIVAL_BASELINE"
+    ]
+    rows = (live_rows if live_rows else all_rows)[:limit]
     return [
         {
             "id": r.id,

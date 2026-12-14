@@ -8,6 +8,7 @@ and falls back to deterministic evidence synthesis whenever needed.
 from __future__ import annotations
 
 import json
+import time
 from typing import Any, Callable, Dict, Type, TypeVar
 
 from pydantic import BaseModel
@@ -105,20 +106,27 @@ class GeminiResearchClient:
         params: Dict[str, str] = {"key": key}
 
         with create_http_client(timeout=30) as client:
-            resp = client.post(url, params=params, headers=headers, json=payload)
-            if resp.status_code != 200:
-                raise RuntimeError(f"HTTP {resp.status_code} ({model_name})")
-            body = resp.json()
-            candidates = body.get("candidates", [])
-            if not candidates:
-                raise RuntimeError("No candidates returned by Gemini REST API")
-            parts = candidates[0].get("content", {}).get("parts", [])
-            text_chunks = [
-                str(p.get("text", ""))
-                for p in parts
-                if isinstance(p, dict) and not p.get("thought")
-            ]
-            return "".join(text_chunks).strip()
+            last_exc: Exception | None = None
+            for attempt in range(3):
+                resp = client.post(url, params=params, headers=headers, json=payload)
+                if resp.status_code in (429, 503) and attempt < 2:
+                    time.sleep(1.5 * (attempt + 1))
+                    continue
+                if resp.status_code != 200:
+                    last_exc = RuntimeError(f"HTTP {resp.status_code} ({model_name})")
+                    raise last_exc
+                body = resp.json()
+                candidates = body.get("candidates", [])
+                if not candidates:
+                    raise RuntimeError("No candidates returned by Gemini REST API")
+                parts = candidates[0].get("content", {}).get("parts", [])
+                text_chunks = [
+                    str(p.get("text", ""))
+                    for p in parts
+                    if isinstance(p, dict) and not p.get("thought")
+                ]
+                return "".join(text_chunks).strip()
+            raise last_exc or RuntimeError(f"Gemini call failed ({model_name})")
 
     @classmethod
     def generate_structured(

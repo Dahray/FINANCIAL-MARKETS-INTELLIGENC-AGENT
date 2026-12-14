@@ -83,21 +83,44 @@ class ReportService:
         cls,
         db: Session,
         reference_dt: Optional[datetime] = None,
+        refresh_live_data: bool = True,
     ) -> Dict[str, Any]:
         """
         Run the complete Friday Reporting Pipeline:
+        0. Force fresh live ingestion from CBN, NGX, FRED, FMP, Yahoo Finance & weekly news
+           (skipped automatically when running under offline placeholder CI test keys).
         1. Execute all 8 specialized agents via LangGraph (`run_full_multi_agent_research_cycle`).
         2. Generate the 16-section PDF report (`ReportLab` / PDF 1.4).
         3. Generate the 8-sheet Excel workbook (`OpenPyXL`).
         4. Archive to Google Drive (if enabled in `.env`).
         5. Deliver executive brief + attachments via Gmail (if enabled in `.env`).
         """
+        live_ingestion_summary: Dict[str, Any] = {}
+        if refresh_live_data:
+            from app.agents.llm import GeminiResearchClient
+            from app.services.ingestion_service import IngestionService
+
+            if GeminiResearchClient.is_live_api_configured():
+                try:
+                    live_ingestion_summary = IngestionService.run_live_ingestion_cycle(
+                        db, force=True, cooldown_seconds=0
+                    )
+                except Exception as exc:
+                    live_ingestion_summary = {"refresh_note": str(exc)}
+
         weekly_report, state = run_full_multi_agent_research_cycle(
             db=db,
             run_type="WEEKLY_FRIDAY_REPORT",
             reference_dt=reference_dt,
         )
         weekly_report = cls.ensure_report_artifacts(db, weekly_report)
+
+        try:
+            from app.api.v1.endpoints.overview import invalidate_overview_cache
+
+            invalidate_overview_cache()
+        except Exception:
+            pass
 
         return {
             "id": weekly_report.id,
@@ -109,6 +132,7 @@ class ReportService:
             "five_strategic_questions": weekly_report.five_strategic_questions_json,
             "sections": weekly_report.sections_json,
             "editorial_review": state.get("agent_8_editorial_review"),
+            "live_ingestion_summary": live_ingestion_summary,
             "pdf_file_path": weekly_report.pdf_file_path,
             "excel_file_path": weekly_report.excel_file_path,
             "google_drive_pdf_id": weekly_report.google_drive_pdf_id,

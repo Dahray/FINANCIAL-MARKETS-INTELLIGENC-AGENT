@@ -644,6 +644,7 @@ class YahooFinanceFreeProvider(BaseMarketDataProvider):
     CHART_BASE_URL = "https://query1.finance.yahoo.com/v8/finance/chart"
 
     FREE_GLOBAL_SYMBOLS: List[Tuple[str, str, str, str, str, str]] = [
+        ("^GSPC", "SPX", "S&P 500 Index", "INDEX", "GLOBAL", "INDEX_POINTS"),
         ("^GDAXI", "DAX", "Germany DAX Index", "INDEX", "GLOBAL", "INDEX_POINTS"),
         ("^BVSP", "BOVESPA", "Brazil Bovespa Index", "INDEX", "GLOBAL", "INDEX_POINTS"),
         ("^J203.JO", "JSE", "Johannesburg Stock Exchange All-Share Index", "INDEX", "AFRICA", "INDEX_POINTS"),

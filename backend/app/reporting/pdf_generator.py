@@ -671,6 +671,114 @@ def generate_weekly_report_pdf(
                         )
                     )
 
+            # Section 11: Approved Investment Opportunities Radar Table
+            if sec_key == "section_11_investment_opportunity_radar":
+                inv_list = sec.get("approved_investment_opportunities", [])
+                if inv_list:
+                    story.append(Paragraph("Approved Institutional Investment Theses (Evidence Quality Gate Passed)", h2_style))
+                    story.extend(
+                        _build_styled_table(
+                            ["Investment Thesis", "Instrument / Sector", "Core Rationale", "Key Risks", "Score / Horizon"],
+                            [
+                                [
+                                    str(o.get("title", ""))[:65],
+                                    str(o.get("instrument_or_sector", ""))[:40],
+                                    str(o.get("thesis", ""))[:155],
+                                    str(o.get("risk_assessment", ""))[:110],
+                                    f"{float(o.get('composite_rank_score', 0.0)):.1f}/100 | {o.get('time_horizon', '')}",
+                                ]
+                                for o in inv_list[:6]
+                            ],
+                            col_widths=[108, 82, 152, 115, 66],
+                            caption="Source: Agent 3 Investment Analyst & Agent 8 Editor Gate | Strictly separated from research findings.",
+                        )
+                    )
+
+            # Section 12: Strategic Business Opportunities (10-Criterion Matrix)
+            if sec_key == "section_12_strategic_business_opportunities":
+                strat_list = sec.get("strategic_opportunities", [])
+                if strat_list:
+                    story.append(Paragraph("Ranked Strategic Business Opportunities (10-Criterion Holding-Company Matrix)", h2_style))
+                    story.extend(
+                        _build_styled_table(
+                            ["Strategic Initiative", "Business Line", "Market & Revenue Case", "Regulatory & Risk", "Score"],
+                            [
+                                [
+                                    str(o.get("title", ""))[:70],
+                                    str(o.get("target_business_line", "")).replace("_", " "),
+                                    str(o.get("thesis", ""))[:165],
+                                    str(o.get("risk_assessment", ""))[:115],
+                                    f"{float(o.get('composite_rank_score', 0.0)):.1f}/100",
+                                ]
+                                for o in strat_list[:6]
+                            ],
+                            col_widths=[118, 72, 165, 118, 50],
+                            caption="Source: Agent 7 Strategic Intelligence | Evaluated across all 10 mandatory holding-company criteria.",
+                        )
+                    )
+
+            # Section 13: Quantitative Forecasts, Backtesting & Scenario Stress-Tests
+            if sec_key == "section_13_risks_and_market_outlook":
+                fc_map = sec.get("forecasts_and_backtests", {})
+                if isinstance(fc_map, dict) and fc_map:
+                    fc_rows = []
+                    for code, fc in list(fc_map.items())[:8]:
+                        if not isinstance(fc, dict):
+                            continue
+                        bt = fc.get("backtest_metrics", {}) or {}
+                        pts = fc.get("forecast_points", []) or []
+                        last_pt = pts[-1] if pts else {}
+                        pt_val = last_pt.get("point_forecast")
+                        lo_v = last_pt.get("lower_95")
+                        hi_v = last_pt.get("upper_95")
+                        band_str = (
+                            f"{float(lo_v):,.2f} – {float(hi_v):,.2f}"
+                            if (lo_v is not None and hi_v is not None)
+                            else "—"
+                        )
+                        mape_v = bt.get("mape_pct")
+                        fc_rows.append(
+                            [
+                                str(code),
+                                str(fc.get("selected_model", "Ensemble")),
+                                f"{float(fc.get('latest_observed_value', 0.0)):,.2f}" if fc.get("latest_observed_value") is not None else "—",
+                                f"{float(pt_val):,.2f}" if pt_val is not None else "—",
+                                band_str,
+                                f"{float(mape_v):.2f}%" if mape_v is not None else "—",
+                            ]
+                        )
+                    if fc_rows:
+                        story.append(Paragraph("Statistical & ML Quantitative Forecasts with Walk-Forward Backtest Error", h2_style))
+                        story.extend(
+                            _build_styled_table(
+                                ["Indicator", "Model", "Latest", "Horizon Forecast", "95% Confidence Band", "MAPE"],
+                                fc_rows,
+                                col_widths=[102, 85, 72, 84, 120, 60],
+                                caption="Source: Agent 6 Deterministic Quant Engine (ARIMA / Holt-Winters ETS / Ridge AR) | Out-of-sample expanding-window backtest.",
+                            )
+                        )
+                st_map = sec.get("scenario_stress_test", {})
+                scenarios = st_map.get("scenarios", []) if isinstance(st_map, dict) else []
+                if isinstance(scenarios, list) and scenarios:
+                    story.append(Paragraph("Portfolio Macro Scenario Stress-Testing (Baseline NGN 10Bn Institutional Book)", h2_style))
+                    story.extend(
+                        _build_styled_table(
+                            ["Stress Scenario", "Macro Shock Assumptions", "Est. Portfolio P&L Impact", "Recommended Hedge"],
+                            [
+                                [
+                                    str(s.get("scenario_name", s.get("name", "")))[:44],
+                                    str(s.get("assumptions", s.get("description", "")))[:125],
+                                    f"{float(s.get('total_portfolio_impact_pct', s.get('portfolio_impact_pct', 0.0))):+.2f}%",
+                                    str(s.get("recommended_hedge", s.get("mitigation", "Barbell sovereign liquidity & natural FX match")))[:110],
+                                ]
+                                for s in scenarios[:5]
+                            ],
+                            col_widths=[112, 165, 96, 150],
+                            signed_cols=[2],
+                            caption="Source: Agent 6 Deterministic Stress-Test Engine | Illustrative sensitivity on NGN 10B balanced institutional portfolio.",
+                        )
+                    )
+
             # Section 14: Structured Week-Ahead Economic Calendar (Global + Nigeria)
             if sec_key == "section_14_next_week_economic_and_financial_calendar":
                 cal_ev = sec.get("calendar_events", [])
@@ -694,13 +802,83 @@ def generate_weekly_report_pdf(
                         )
                     )
 
-            # Fallback generic tables for valuation / source register
-            for tbl_key in ("equity_valuation_table", "source_register"):
-                rows = sec.get(tbl_key)
-                if isinstance(rows, list) and rows and isinstance(rows[0], dict):
-                    headers = list(rows[0].keys())[:5]
-                    tbl_rows = [[str(r.get(h, ""))[:36] for h in headers] for r in rows[:12]]
-                    story.extend(_build_styled_table(headers, tbl_rows))
+            # Section 15: Actionable Management Recommendations Table
+            if sec_key == "section_15_management_recommendations":
+                recs = sec.get("recommendations", [])
+                if isinstance(recs, list) and recs:
+                    rec_rows = []
+                    for idx, rec in enumerate(recs[:8], start=1):
+                        if isinstance(rec, dict):
+                            unit_lbl = rec.get("target_unit", rec.get("business_unit", rec.get("desk", rec.get("category", "Executive"))))
+                            title_part = rec.get("action_title", rec.get("title", ""))
+                            body_part = rec.get("recommendation", rec.get("rationale", rec.get("action", "")))
+                            full_rec = f"{title_part}: {body_part}".strip(": ") if title_part else str(body_part)
+                            rec_rows.append(
+                                [
+                                    f"#{idx}",
+                                    str(unit_lbl)[:36],
+                                    full_rec[:210],
+                                    str(rec.get("timeline", rec.get("priority", "Q1 / Immediate")))[:32],
+                                ]
+                            )
+                        else:
+                            rec_rows.append([f"#{idx}", "Executive Committee", str(rec)[:190], "Immediate"])
+                    story.extend(
+                        _build_styled_table(
+                            ["#", "Target Desk / Unit", "Actionable Management Recommendation", "Horizon / Priority"],
+                            rec_rows,
+                            col_widths=[28, 98, 315, 82],
+                            caption="Source: Agent 7 Strategic Intelligence & Agent 8 Chief Research Editor | Decision-support for ExCo & CIO.",
+                        )
+                    )
+
+            # Section 07 Valuation Table
+            if sec_key == "section_07_equity_market_analysis":
+                val_rows = sec.get("equity_valuation_table")
+                if isinstance(val_rows, list) and val_rows and isinstance(val_rows[0], dict):
+                    story.extend(
+                        _build_styled_table(
+                            ["Ticker", "Live Price (NGN)", "Intrinsic Value (NGN)", "Valuation Verdict"],
+                            [
+                                [
+                                    str(r.get("ticker", "")),
+                                    f"{float(r.get('price', 0.0)):,.2f}",
+                                    f"{float(r.get('intrinsic', 0.0)):,.2f}",
+                                    str(r.get("verdict", "")).replace("_", " "),
+                                ]
+                                for r in val_rows[:10]
+                            ],
+                            col_widths=[100, 115, 130, 178],
+                            caption="Source: Live AFX/NGX Quotes + Agent 6 Fundamental DCF / Multiples Model | Basis: NGN per share.",
+                        )
+                    )
+
+            # Section 16 Clean Traceable Source Register (no ugly UUID clutter, zero test artifacts)
+            if sec_key == "section_16_references_and_source_register":
+                sr_rows = [
+                    r for r in (sec.get("source_register") or [])
+                    if isinstance(r, dict)
+                    and "test ingest" not in str(r.get("publication_title", "")).lower()
+                    and "27.50" not in str(r.get("publication_title", ""))
+                ]
+                if sr_rows:
+                    story.extend(
+                        _build_styled_table(
+                            ["Source Organization", "Publication / Headline", "Published", "Retrieved (UTC)", "Reliability Tier"],
+                            [
+                                [
+                                    str(r.get("source_name", ""))[:36],
+                                    str(r.get("publication_title", ""))[:68],
+                                    str(r.get("publication_date", ""))[:10],
+                                    str(r.get("retrieval_date", ""))[:16],
+                                    str(r.get("reliability_classification", "VERIFIED")).replace("_", " "),
+                                ]
+                                for r in sr_rows[:14]
+                            ],
+                            col_widths=[115, 198, 60, 74, 76],
+                            caption="Source: FMIP Verified Source Register | Test artifacts and superseded archival seed circulars excluded.",
+                        )
+                    )
 
         doc.build(story, onFirstPage=_on_page, onLaterPages=_on_page)
         logger.info("Generated institutional ReportLab PDF report with %d charts at %s", len(charts_map), output_path)

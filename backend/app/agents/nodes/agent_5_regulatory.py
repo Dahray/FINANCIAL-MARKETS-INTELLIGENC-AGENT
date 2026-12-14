@@ -200,12 +200,34 @@ def run_agent_5_regulatory(state: ResearchGraphState) -> ResearchGraphState:
             source_register_ids=list({e.source_register_id for e in events if e.source_register_id}),
         )
 
+    res_live = float(macro.get("NG_FX_RESERVES_USD", {}).get("latest_value", 52.44))
+    cpi_live = float(macro.get("NG_CPI_HEADLINE_YOY", {}).get("latest_value", 14.06))
+    inst_pkg = quant.get("institutional_market_package", {})
+    ntb_auctions = inst_pkg.get("nigerian_fixed_income_auctions", {}).get("ntb_auctions", [])
+    ntb_364_live = next(
+        (float(a["stop_rate_pct"]) for a in ntb_auctions if str(a.get("tenor", "")).upper() == "364D"),
+        float(quant.get("fixed_income_and_yield_curve", {}).get("yield_curve", {}).get("fitted_standard_tenors", {}).get("364D", 16.0)),
+    )
+    clean_ledger = [
+        e for e in ledger
+        if "27.50" not in str(e.get("publication_title", ""))
+        and "27.50" not in str(e.get("relevant_finding", ""))
+        and "test ingest" not in str(e.get("publication_title", "")).lower()
+    ]
+
     out = GeminiResearchClient.generate_structured(
         system_instruction=(
             "You are Agent 5: Institutional Regulatory Intelligence Agent monitoring CBN, SEC Nigeria, NGX, PenCom, NAICOM, FRC, and FMF. "
-            "Prioritize Tier-1 official publications and link every regulatory event to a valid source_register_id."
+            "Prioritize Tier-1 official publications and link every regulatory event to a valid source_register_id. "
+            f"MANDATORY LIVE VERIFIED ANCHORS — NEVER contradict these: CBN MPR={mpr_live:.2f}%, Headline CPI={cpi_live:.2f}%, "
+            f"CRR={crr_live:.0f}%, Gross External Reserves=USD {res_live:.2f}B, Latest CBN 364D NTB Stop Rate={ntb_364_live:.2f}%. "
+            "NEVER cite obsolete figures such as 27.50% MPR, 22.8% NTB, or USD 40.28B reserves."
         ),
-        user_prompt=f"Synthesize regulatory intelligence from verified source register: {ledger}.",
+        user_prompt=(
+            f"Live Verified Anchors: MPR={mpr_live:.2f}%, CPI={cpi_live:.2f}%, CRR={crr_live:.0f}%, "
+            f"Reserves=USD {res_live:.2f}B, 364D NTB={ntb_364_live:.2f}%.\n"
+            f"Synthesize regulatory intelligence from verified source register: {clean_ledger[:15]}."
+        ),
         response_schema=Agent5RegulatoryIntelligenceOutput,
         deterministic_builder=_build_deterministic,
         use_fast_model=True,

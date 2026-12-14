@@ -131,11 +131,17 @@ def run_agent_8_chief_editor(state: ResearchGraphState) -> ResearchGraphState:
     macro_m = quant.get("macro_indicators_snapshot", {})
     forecasts_m = quant.get("forecasts_and_backtests", {})
 
+    inst_pkg_early = quant.get("institutional_market_package", {})
+    ntb_auc_early = inst_pkg_early.get("nigerian_fixed_income_auctions", {}).get("ntb_auctions", [])
+    live_ntb_364 = next(
+        (float(a["stop_rate_pct"]) for a in ntb_auc_early if str(a.get("tenor", "")).upper() == "364D"),
+        None,
+    )
     ngx_px = float(ngx_m.get("latest_price", 101350.85))
     ngx_1w = float(ngx_m.get("period_returns_pct", {}).get("1W", 0.67))
     ngx_1m = float(ngx_m.get("period_returns_pct", {}).get("1M", 2.78))
     fx_px = float(fx_m.get("latest_price", 1397.00))
-    ntb_364 = float(yc_m.get("fitted_standard_tenors", {}).get("364D", 16.60))
+    ntb_364 = live_ntb_364 if live_ntb_364 is not None else float(yc_m.get("fitted_standard_tenors", {}).get("364D", 16.60))
     fgn_10y = float(yc_m.get("fitted_standard_tenors", {}).get("10Y", 20.30))
     cpi_val = float(macro_m.get("NG_CPI_HEADLINE_YOY", {}).get("latest_value", 14.06))
     food_cpi_val = float(macro_m.get("NG_CPI_FOOD_YOY", {}).get("latest_value", 19.13))
@@ -296,6 +302,22 @@ def run_agent_8_chief_editor(state: ResearchGraphState) -> ResearchGraphState:
         f"{global_macro_summary.get('pmi_licensing_note', '')}"
     )
 
+    # Inject freshest live market-moving headlines into "WHAT HAS CHANGED SINCE OUR LAST REPORT?"
+    recent_headlines = [
+        f"• [{entry.get('publication_date', '')[:10]}] {entry.get('source_name', 'Source')}: {entry.get('publication_title', '')}"
+        for entry in ledger
+        if "test ingest" not in str(entry.get("publication_title", "")).lower()
+        and (entry.get("reliability_classification") or "").upper() != "ARCHIVAL_BASELINE"
+        and "27.50" not in str(entry.get("publication_title", ""))
+    ][:5]
+    what_changed_narrative = " ".join(weekly_diff.get("changes_in_market_direction", []))
+    if recent_headlines:
+        what_changed_narrative = (
+            f"{what_changed_narrative}\n\n"
+            "KEY VERIFIED MARKET & REGULATORY HEADLINES THIS CYCLE:\n"
+            + "\n".join(recent_headlines)
+        ).strip()
+
     sections_16: Dict[str, Dict[str, Any]] = {
         "section_01_executive_summary": {
             "section_number": 1,
@@ -307,7 +329,7 @@ def run_agent_8_chief_editor(state: ResearchGraphState) -> ResearchGraphState:
         "section_01b_what_has_changed_since_last_report": {
             "section_number": 1.5,
             "title": "WHAT HAS CHANGED SINCE OUR LAST REPORT?",
-            "narrative": " ".join(weekly_diff.get("changes_in_market_direction", [])),
+            "narrative": what_changed_narrative,
             **weekly_diff,
         },
         "section_02_nigerian_financial_market_performance": {
@@ -467,6 +489,34 @@ def run_agent_8_chief_editor(state: ResearchGraphState) -> ResearchGraphState:
             "source_register": ledger,
         },
     }
+
+    # 9. Hard Pre-Send Editorial Consistency Gate:
+    # Programmatically eliminate any obsolete pre-training / archival figures across all 16 sections
+    # so Page 9/10 can NEVER contradict Page 1's live verified CBN anchors.
+    import re as _re
+
+    consistency_replacements = [
+        (_re.compile(r"\b27\.50%"), f"{mpr_val:.2f}%"),
+        (_re.compile(r"\b27\.25%"), f"{mpr_val:.2f}%"),
+        (_re.compile(r"USD\s*40\.28\s*billion", _re.IGNORECASE), f"USD {res_val:.2f} billion"),
+        (_re.compile(r"USD\s*40\.2\s*billion", _re.IGNORECASE), f"USD {res_val:.2f} billion"),
+        (_re.compile(r"above\s*22\.8%", _re.IGNORECASE), f"around {ntb_364:.2f}%"),
+        (_re.compile(r"\b22\.85%"), f"{ntb_364:.2f}%"),
+    ]
+    consistency_fixes = 0
+    for sec_obj in sections_16.values():
+        narr = sec_obj.get("narrative")
+        if isinstance(narr, str) and narr:
+            updated_narr = narr
+            for pat, repl in consistency_replacements:
+                updated_narr, n_sub = pat.subn(repl, updated_narr)
+                consistency_fixes += n_sub
+            sec_obj["narrative"] = updated_narr
+    if consistency_fixes > 0:
+        contradictions_identified.append(
+            f"Pre-Send Editorial Consistency Gate automatically reconciled {consistency_fixes} stale/pre-training "
+            f"reference(s) to match live verified Tier-1 CBN anchors (MPR {mpr_val:.2f}%, 364D NTB {ntb_364:.2f}%, Reserves USD {res_val:.2f}B)."
+        )
 
     editorial_review = {
         "iteration_number": revision_count + 1,
