@@ -469,11 +469,35 @@ def generate_weekly_report_pdf(
                 if para.strip():
                     story.append(_p(para.strip()))
 
-            # Section 02: Nigerian Equities & Moving Averages Chart
+            # Section 02: Official NGX Sectoral Indices + Nigerian Equities + Moving Averages Chart
             if sec_key == "section_02_nigerian_financial_market_performance":
                 ng_dash = sec.get("nigerian_equities_dashboard", {})
+                sec_idx = ng_dash.get("sectoral_indices", [])
+                if sec_idx:
+                    story.append(Paragraph("Official NGX Benchmark & Sectoral Indices Performance (Tier-1 NGX REST)", h2_style))
+                    story.extend(
+                        _build_styled_table(
+                            ["NGX Index", "Segment", "Latest", "WTD (%)", "MTD (%)", "YTD (%)", "Technical Regime"],
+                            [
+                                [
+                                    r["name"][:26],
+                                    r["country_or_unit"][:16],
+                                    f"{r['price']:,.2f}",
+                                    _fmt_pct(r.get("wtd_pct")),
+                                    _fmt_pct(r.get("mtd_pct")),
+                                    _fmt_pct(r.get("ytd_pct")),
+                                    str(r.get("technical_regime", ""))[:22],
+                                ]
+                                for r in sec_idx
+                            ],
+                            col_widths=[112, 72, 62, 50, 50, 50, 127],
+                            signed_cols=[3, 4, 5],
+                            caption="Source: Official Nigerian Exchange Group REST API (doclib.ngxgroup.com) | Basis: 260-Day Official EOD History",
+                        )
+                    )
                 tracked = ng_dash.get("tracked_equities", [])
                 if tracked:
+                    story.append(Paragraph("Selected Tier-1 Listed Nigerian Equities (Live Official NGX Close)", h2_style))
                     story.extend(
                         _build_styled_table(
                             ["Ticker", "Security", "Price", "WTD (%)", "MTD (%)", "YTD (%)", "Regime / Freshness"],
@@ -491,7 +515,7 @@ def generate_weekly_report_pdf(
                             ],
                             col_widths=[62, 118, 56, 48, 48, 48, 143],
                             signed_cols=[3, 4, 5],
-                            caption=f"Source: NGX / FMIP DB | Note: {ng_dash.get('data_governance_note', '')}",
+                            caption=f"Source: Official NGX / FMIP DB | Note: {ng_dash.get('data_governance_note', '')}",
                         )
                     )
                 story.extend(_add_chart("equity_moving_averages"))

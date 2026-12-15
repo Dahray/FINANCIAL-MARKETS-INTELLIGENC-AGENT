@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+import re
 from typing import List
 import xml.etree.ElementTree as ET
 
@@ -99,6 +100,8 @@ class TavilySearchProvider(BaseSearchProvider):
                     json={
                         "api_key": settings.TAVILY_API_KEY,
                         "query": query,
+                        "topic": "news",
+                        "days": 7,
                         "search_depth": "advanced",
                         "include_answer": False,
                         "max_results": max_results,
@@ -208,14 +211,24 @@ class PublicFinancialRSSProvider(BaseSearchProvider):
     FEEDS = [
         ("Nairametrics Financial News", "https://nairametrics.com/feed/"),
         ("BusinessDay Nigeria", "https://businessday.ng/feed/"),
+        ("Punch Business Nigeria", "https://punchng.com/topics/business/feed/"),
     ]
 
+    FINANCE_KEYWORDS = (
+        "cbn", "ngx", "naira", "inflation", "mpr", "bond", "treasury", "bill", "bank",
+        "stock", "equit", "oil", "crude", "nnpc", "dangote", "sec ", "pencom", "fmdq",
+        "dmo", "gdp", "fx", "forex", "reserve", "eurobond", "fintech", "dividend",
+        "profit", "revenue", "rate", "debt", "market", "econom", "invest", "trade",
+        "gtco", "zenith", "access", "uba", "seplat", "mtn", "bua", "recapitali",
+    )
+
     def search_financial_intelligence(
-        self, query: str = "", max_results: int = 6
+        self, query: str = "", max_results: int = 12, max_age_days: int = 14
     ) -> List[IngestedResearchItem]:
         items: List[IngestedResearchItem] = []
         now_utc = datetime.now(timezone.utc)
         q_lower = query.lower().strip()
+        per_feed_cap = max(3, (max_results + len(self.FEEDS) - 1) // len(self.FEEDS))
 
         with create_http_client(
             timeout=settings.DATA_PROVIDER_TIMEOUT_SECONDS,
@@ -223,24 +236,32 @@ class PublicFinancialRSSProvider(BaseSearchProvider):
             follow_redirects=True,
         ) as client:
             for feed_name, feed_url in self.FEEDS:
+                feed_added = 0
                 try:
                     resp = client.get(feed_url)
                     if resp.status_code != 200 or not resp.text:
                         continue
                     root = ET.fromstring(resp.text)
-                    for item_el in root.findall(".//item")[:15]:
+                    for item_el in root.findall(".//item")[:25]:
                         title = (item_el.findtext("title") or "").strip()
                         link = (item_el.findtext("link") or "").strip()
-                        desc = (item_el.findtext("description") or "").strip()
+                        raw_desc = (item_el.findtext("description") or "").strip()
+                        desc = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", raw_desc)).strip()
                         pub_str = (item_el.findtext("pubDate") or "").strip()
                         if not title or not link:
                             continue
-                        if q_lower and (q_lower not in title.lower() and q_lower not in desc.lower()):
+                        blob = f"{title} {desc}".lower()
+                        if q_lower and q_lower not in blob:
+                            continue
+                        if not q_lower and not any(kw in blob for kw in self.FINANCE_KEYWORDS):
                             continue
                         try:
                             pub_dt = parsedate_to_datetime(pub_str).astimezone(timezone.utc)
                         except Exception:
                             pub_dt = now_utc
+
+                        if (now_utc - pub_dt).days > max_age_days:
+                            continue
 
                         combined = f"{title}. {desc}"
                         sanitized = PromptInjectionSanitizer.sanitize(
@@ -262,8 +283,11 @@ class PublicFinancialRSSProvider(BaseSearchProvider):
                                 verification_status="VERIFIED",
                             )
                         )
+                        feed_added += 1
                         if len(items) >= max_results:
                             return items
+                        if feed_added >= per_feed_cap:
+                            break
                 except Exception as exc:
                     logger.info("Public RSS fetch note for %s: %s", feed_name, exc)
         return items

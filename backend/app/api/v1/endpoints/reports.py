@@ -2,20 +2,46 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
+import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.agents.graph import run_full_multi_agent_research_cycle
-from app.db.session import get_db
+from app.db.session import get_db, get_engine
 from app.models.document import ResearchDocument
 from app.models.report import WeeklyReport
 from app.services.report_service import ReportService
 
 router = APIRouter(prefix="/reports", tags=["Weekly Intelligence Reports & Archive"])
+
+_REPORT_JOBS: Dict[str, Dict[str, Any]] = {}
+
+
+def _run_async_report_job(job_id: str) -> None:
+    """Background task executing fresh live ingestion, 8-agent synthesis, and report delivery."""
+    _REPORT_JOBS[job_id]["status"] = "RUNNING"
+    _REPORT_JOBS[job_id]["stage"] = "Fetching live CBN, NGX, FRED, Yahoo Finance & 7-day news feeds..."
+    _REPORT_JOBS[job_id]["started_at"] = datetime.now(timezone.utc).isoformat()
+    try:
+        with Session(get_engine()) as bg_db:
+            _REPORT_JOBS[job_id]["stage"] = "Running live ingestion + 8 AI agents + PDF/Excel generation..."
+            result = ReportService.execute_friday_report_pipeline(
+                bg_db, refresh_live_data=True
+            )
+            _REPORT_JOBS[job_id]["status"] = "COMPLETED"
+            _REPORT_JOBS[job_id]["stage"] = f"Completed report {result.get('report_code', '')} (Email: {result.get('email_delivery_status', 'N/A')})"
+            _REPORT_JOBS[job_id]["report_code"] = result.get("report_code")
+            _REPORT_JOBS[job_id]["email_delivery_status"] = result.get("email_delivery_status")
+            _REPORT_JOBS[job_id]["completed_at"] = datetime.now(timezone.utc).isoformat()
+    except Exception as exc:
+        _REPORT_JOBS[job_id]["status"] = "FAILED"
+        _REPORT_JOBS[job_id]["stage"] = f"Error: {str(exc)[:220]}"
+        _REPORT_JOBS[job_id]["completed_at"] = datetime.now(timezone.utc).isoformat()
 
 
 @router.get("")
@@ -66,6 +92,39 @@ def generate_weekly_report(
     generate the PDF report and 8-sheet Excel workbook, archive to Google Drive, and deliver via Gmail.
     """
     return ReportService.execute_friday_report_pipeline(db)
+
+
+@router.post("/generate-async", status_code=202)
+def generate_weekly_report_async(
+    background_tasks: BackgroundTasks,
+) -> Dict[str, Any]:
+    """
+    Non-blocking background trigger for dashboard users: returns a `job_id` immediately
+    while live CBN/NGX/Global ingestion, 8 AI agents, and PDF/Excel generation run asynchronously.
+    """
+    for existing_id, job in _REPORT_JOBS.items():
+        if job.get("status") in ("QUEUED", "RUNNING"):
+            return job
+
+    job_id = str(uuid.uuid4())
+    job_rec = {
+        "job_id": job_id,
+        "status": "QUEUED",
+        "stage": "Queued live CBN/NGX refresh and 8-agent research cycle...",
+        "queued_at": datetime.now(timezone.utc).isoformat(),
+    }
+    _REPORT_JOBS[job_id] = job_rec
+    background_tasks.add_task(_run_async_report_job, job_id)
+    return job_rec
+
+
+@router.get("/jobs/{job_id}")
+def get_report_job_status(job_id: str) -> Dict[str, Any]:
+    """Poll status of an asynchronous report generation job."""
+    job = _REPORT_JOBS.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Report job not found")
+    return job
 
 
 @router.get("/archive/search")

@@ -296,6 +296,22 @@ class InstitutionalMarketResearchAssembler:
     @classmethod
     def _build_nigerian_equities_dashboard(cls, db: Session) -> Dict[str, Any]:
         ngx_asi = cls._compute_symbol_table_row(db, "NGXASI", "NGX All-Share Index (ASI)", "Nigeria")
+        sectoral_specs = [
+            ("NGXASI", "NGX All-Share Index (ASI)", "Broad Market"),
+            ("NGX30", "NGX 30 Index", "Blue-Chip 30"),
+            ("NGXBNK", "NGX Banking Index", "Banking"),
+            ("NGXINS", "NGX Insurance Index", "Insurance"),
+            ("NGXCNSMRGDS", "NGX Consumer Goods Index", "Consumer Goods"),
+            ("NGXOILGAS", "NGX Oil & Gas Index", "Oil & Gas"),
+            ("NGXINDUSTR", "NGX Industrial Goods Index", "Industrial"),
+            ("NGXPENSION", "NGX Pension Index", "Pension"),
+        ]
+        sectoral_rows: List[Dict[str, Any]] = []
+        for sym, nm, sec_lbl in sectoral_specs:
+            r = cls._compute_symbol_table_row(db, sym, nm, sec_lbl)
+            if r:
+                sectoral_rows.append(r)
+
         ng_stocks = [
             ("GTCO.NG", "Guaranty Trust Holding Co."),
             ("ZENITHBANK.NG", "Zenith Bank Plc"),
@@ -318,13 +334,14 @@ class InstitutionalMarketResearchAssembler:
 
         return {
             "ngx_asi": ngx_asi,
+            "sectoral_indices": sectoral_rows,
             "tracked_equities": stock_rows,
             "top_gainers": gainers,
             "top_decliners": decliners,
             "data_governance_note": (
-                "NGX All-Share Index (ASI), total market capitalization, and major listed equities are retrieved live "
-                "via the free public NGX market feed (AFX Kwayisi / NGX). Dedicated intraday sectoral sub-indices "
-                "(Banking, Insurance, Industrial, Oil/Gas, Consumer Goods, Pension) remain an optional future paid NGX API upgrade."
+                "All NGX All-Share Index (ASI), NGX 30, 6 sectoral indices (Banking, Insurance, Consumer Goods, "
+                "Oil & Gas, Industrial, Pension), and official listed equities are retrieved live from the "
+                "Official Nigerian Exchange Group REST API (doclib.ngxgroup.com) — Tier-1 Verified."
             ),
         }
 

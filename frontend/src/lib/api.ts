@@ -196,6 +196,21 @@ export const fmipApi = {
   generateWeeklyReport: () =>
     apiFetch<any>("/reports/generate", { method: "POST" }),
 
+  generateWeeklyReportAsync: () =>
+    apiFetch<{ job_id: string; status: string; stage: string }>(
+      "/reports/generate-async",
+      { method: "POST" }
+    ),
+
+  getReportJobStatus: (jobId: string) =>
+    apiFetch<{
+      job_id: string;
+      status: string;
+      stage: string;
+      report_code?: string;
+      email_delivery_status?: string;
+    }>(`/reports/jobs/${encodeURIComponent(jobId)}`),
+
   searchArchive: (q = "", documentType = "") => {
     const params = new URLSearchParams();
     if (q) params.set("q", q);

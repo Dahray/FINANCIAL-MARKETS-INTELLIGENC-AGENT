@@ -42,6 +42,7 @@ export default function OverviewPage() {
   const [data, setData] = useState<any>(null);
   const [whatChanged, setWhatChanged] = useState<any>(null);
   const [loading, setLoading] = useState(false);
+  const [jobStage, setJobStage] = useState<string | null>(null);
   const [apiError, setApiError] = useState<string | null>(null);
   const [selectedDevIdx, setSelectedDevIdx] = useState(0);
 
@@ -65,14 +66,29 @@ export default function OverviewPage() {
 
   const handleRunCycle = async () => {
     setLoading(true);
+    setApiError(null);
+    setJobStage("Starting non-blocking live CBN/NGX refresh & 8-agent synthesis...");
     try {
-      await fmipApi.runLiveVerificationAudit(true).catch(() => null);
-      await fmipApi.generateWeeklyReport();
-      await loadDashboard(true);
+      const job = await fmipApi.generateWeeklyReportAsync();
+      setJobStage(job.stage);
+      for (let i = 0; i < 60; i++) {
+        await new Promise((r) => setTimeout(r, 3000));
+        const st = await fmipApi.getReportJobStatus(job.job_id);
+        setJobStage(st.stage);
+        if (st.status === "COMPLETED") {
+          await loadDashboard(true);
+          break;
+        }
+        if (st.status === "FAILED") {
+          setApiError(st.stage || "Background refresh job failed.");
+          break;
+        }
+      }
     } catch (err: any) {
       setApiError(err?.message || "Live refresh encountered an error.");
     } finally {
       setLoading(false);
+      setTimeout(() => setJobStage(null), 6000);
     }
   };
 
@@ -117,6 +133,12 @@ export default function OverviewPage() {
 
   return (
     <div className="space-y-6">
+      {jobStage && (
+        <div className="flex items-center gap-2 rounded-lg border border-orange-500/40 bg-orange-950/40 px-4 py-2.5 text-xs text-orange-200">
+          <RefreshCw className={`h-3.5 w-3.5 text-orange-400 shrink-0 ${loading ? "animate-spin" : ""}`} />
+          <span>{jobStage}</span>
+        </div>
+      )}
       {apiError && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/40 bg-amber-950/40 px-4 py-3 text-xs text-amber-200">
           <div className="flex items-center gap-2">

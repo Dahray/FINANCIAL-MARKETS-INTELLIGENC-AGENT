@@ -621,8 +621,24 @@ class NGXDataProvider(BaseMarketDataProvider):
     reliability_tier = "TIER_1_OFFICIAL"
 
     AFX_NGX_URL = "https://afx.kwayisi.org/ngx/"
+    NGX_CHARTDATA_BASE = "https://doclib.ngxgroup.com/REST/api/chartdata"
+    NGX_EQUITIES_API_URL = (
+        "https://doclib.ngxgroup.com/REST/api/statistics/equities/"
+        "?market=&sector=&orderby=&pageSize=200&pageNo=0"
+    )
 
-    # Normalize AFX short tickers to FMIP standard *.NG symbols
+    OFFICIAL_NGX_INDICES: List[Tuple[str, str, str]] = [
+        ("ASI", "NGXASI", "NGX All-Share Index (ASI)"),
+        ("NGX30", "NGX30", "NGX 30 Index"),
+        ("NGXBNK", "NGXBNK", "NGX Banking Index"),
+        ("NGXINS", "NGXINS", "NGX Insurance Index"),
+        ("NGXCNSMRGDS", "NGXCNSMRGDS", "NGX Consumer Goods Index"),
+        ("NGXOILGAS", "NGXOILGAS", "NGX Oil & Gas Index"),
+        ("NGXINDUSTR", "NGXINDUSTR", "NGX Industrial Goods Index"),
+        ("NGXPENSION", "NGXPENSION", "NGX Pension Index"),
+    ]
+
+    # Normalize NGX/AFX short tickers to FMIP standard *.NG symbols
     TICKER_ALIAS_MAP: Dict[str, str] = {
         "GTCO": "GTCO.NG",
         "ZENITHBA": "ZENITHBANK.NG",
@@ -645,20 +661,24 @@ class NGXDataProvider(BaseMarketDataProvider):
         "WAPCO": "WAPCO.NG",
         "STANBIC": "STANBIC.NG",
         "FIDELITYBK": "FIDELITYBK.NG",
+        "AIRTELAFRI": "AIRTELAFRI.NG",
+        "NGXGROUP": "NGXGROUP.NG",
     }
 
     def fetch_market_timeseries(
-        self, symbols: Optional[List[str]] = None
+        self, symbols: Optional[List[str]] = None, history_days: int = 260
     ) -> List[IngestedMarketPoint]:
         """
-        Fetch live Nigerian Exchange (NGX) All-Share Index (ASI), Market Cap, Top Gainers,
-        Top Decliners, and major listed equities with closing prices and daily volume.
-        Probes official ngxgroup.com first, then uses the free public NGX market feed
-        (`afx.kwayisi.org/ngx/`) when ngxgroup.com renders SPA tables dynamically.
+        Fetch official Tier-1 Nigerian Exchange (NGX) All-Share Index (ASI), NGX 30,
+        all 6 sectoral indices (Banking, Insurance, Consumer Goods, Oil & Gas, Industrial,
+        Pension) with 260-day EOD history, plus live official NGX equities price list
+        (Open, High, Low, Close, Volume, Value) directly from `doclib.ngxgroup.com/REST/api/`.
+        Falls back to `afx.kwayisi.org/ngx/` only if official NGX REST is unreachable.
         """
         points: List[IngestedMarketPoint] = []
         now_utc = datetime.now(timezone.utc)
         got_asi = False
+        got_equities = False
 
         try:
             with create_http_client(
@@ -666,35 +686,46 @@ class NGXDataProvider(BaseMarketDataProvider):
                 headers=_http_headers(),
                 follow_redirects=True,
             ) as client:
-                # 1. Primary probe on ngxgroup.com
-                try:
-                    resp = client.get(settings.NGX_BASE_URL)
-                    if resp.status_code == 200 and resp.text:
-                        soup = BeautifulSoup(resp.text, "html.parser")
-                        text_blob = soup.get_text(" ", strip=True)
-                        asi_match = re.search(
-                            r"All[- ]Share\s+Index[^0-9]{0,25}([\d,]+\.\d{2})",
-                            text_blob,
-                            re.IGNORECASE,
-                        )
-                        if asi_match:
-                            asi_val = float(asi_match.group(1).replace(",", ""))
-                            if asi_val > 10_000:
-                                got_asi = True
+                # 1. Official Tier-1 NGX Indices with 260-day EOD History (ASI + NGX30 + 6 Sectorals)
+                for api_code, db_sym, disp_name in self.OFFICIAL_NGX_INDICES:
+                    if symbols and db_sym not in symbols and api_code not in symbols:
+                        continue
+                    try:
+                        idx_url = f"{self.NGX_CHARTDATA_BASE}/{api_code}"
+                        r_idx = client.get(idx_url)
+                        if r_idx.status_code == 200 and r_idx.text:
+                            payload = r_idx.json()
+                            series = payload.get("IndiciesData") or []
+                            tail = series[-history_days:] if isinstance(series, list) else []
+                            added_hist = 0
+                            for row in tail:
+                                if not isinstance(row, list) or len(row) < 2:
+                                    continue
+                                ts_ms, val_raw = row[0], row[1]
+                                val = _safe_float(val_raw)
+                                if val is None or val <= 0:
+                                    continue
+                                try:
+                                    pub_dt = datetime.fromtimestamp(float(ts_ms) / 1000.0, tz=timezone.utc)
+                                except Exception:
+                                    continue
+                                if db_sym == "NGXASI":
+                                    got_asi = True
+                                added_hist += 1
                                 points.append(
                                     IngestedMarketPoint(
-                                        symbol="NGXASI",
-                                        indicator_name="NGX All-Share Index (ASI)",
+                                        symbol=db_sym,
+                                        indicator_name=disp_name,
                                         asset_class="INDEX",
                                         market_region="NIGERIA",
-                                        value=asi_val,
-                                        close_value=asi_val,
+                                        value=round(val, 4),
+                                        close_value=round(val, 4),
                                         currency_or_unit="INDEX_POINTS",
-                                        reporting_period=now_utc.strftime("%Y-%m-%d"),
-                                        publication_date=now_utc,
-                                        effective_date=now_utc,
+                                        reporting_period=pub_dt.strftime("%Y-%m-%d"),
+                                        publication_date=pub_dt,
+                                        effective_date=pub_dt,
                                         source_code=self.provider_code,
-                                        source_url=settings.NGX_BASE_URL,
+                                        source_url=idx_url,
                                         source_tier="TIER_1_OFFICIAL",
                                         confidence_score=99.0,
                                         is_archival_baseline=False,
@@ -702,45 +733,131 @@ class NGXDataProvider(BaseMarketDataProvider):
                                         verification_status="VERIFIED",
                                     )
                                 )
-                except Exception as ngx_exc:
-                    logger.info("NGX primary homepage probe note: %s", ngx_exc)
+                            # Also ensure currentPrice snapshot is captured if newer than last history point
+                            cur_px = _safe_float(payload.get("currentPrice"))
+                            cur_dt_str = str(payload.get("currentDateTime") or "")
+                            if cur_px and cur_px > 0 and added_hist == 0:
+                                try:
+                                    c_dt = datetime.fromisoformat(cur_dt_str.replace("Z", "+00:00"))
+                                    if c_dt.tzinfo is None:
+                                        c_dt = c_dt.replace(tzinfo=timezone.utc)
+                                except Exception:
+                                    c_dt = now_utc
+                                if db_sym == "NGXASI":
+                                    got_asi = True
+                                points.append(
+                                    IngestedMarketPoint(
+                                        symbol=db_sym,
+                                        indicator_name=disp_name,
+                                        asset_class="INDEX",
+                                        market_region="NIGERIA",
+                                        value=round(cur_px, 4),
+                                        close_value=round(cur_px, 4),
+                                        currency_or_unit="INDEX_POINTS",
+                                        reporting_period=c_dt.strftime("%Y-%m-%d"),
+                                        publication_date=c_dt,
+                                        effective_date=c_dt,
+                                        source_code=self.provider_code,
+                                        source_url=idx_url,
+                                        source_tier="TIER_1_OFFICIAL",
+                                        confidence_score=99.0,
+                                        is_archival_baseline=False,
+                                        data_frequency="DAILY",
+                                        verification_status="VERIFIED",
+                                    )
+                                )
+                    except Exception as idx_exc:
+                        logger.info("Official NGX index fetch note for %s: %s", api_code, idx_exc)
 
-                # 2. Free live NGX market table feed (AFX Kwayisi NGX Live)
-                # Note: AFX uses valid HTML5 with omitted </td>/</tr> closing tags, so we parse
-                # table chunks directly with regex rather than Python's strict html.parser nesting.
+                # 2. Official Tier-1 NGX Listed Equities Price List (Open/High/Low/Close/Volume/Value)
                 try:
-                    afx_resp = client.get(self.AFX_NGX_URL)
-                    if afx_resp.status_code == 200 and afx_resp.text:
-                        html_text = afx_resp.text
-                        raw_tables = re.findall(
-                            r"<table\b[^>]*>(.*?)</table>",
-                            html_text,
-                            flags=re.IGNORECASE | re.DOTALL,
-                        )
+                    r_eq = client.get(self.NGX_EQUITIES_API_URL)
+                    if r_eq.status_code == 200 and r_eq.text:
+                        eq_list = r_eq.json()
+                        if isinstance(eq_list, list) and eq_list:
+                            got_equities = True
+                            seen_syms = set()
+                            for item in eq_list:
+                                raw_sym = str(item.get("Symbol") or "").upper().strip()
+                                close_px = _safe_float(item.get("ClosePrice"))
+                                if not raw_sym or close_px is None or close_px <= 0:
+                                    continue
+                                perc_chg = _safe_float(item.get("PercChange")) or 0.0
+                                db_sym = self.TICKER_ALIAS_MAP.get(raw_sym)
+                                if not db_sym and abs(perc_chg) >= 7.0:
+                                    db_sym = f"{raw_sym}.NG"
+                                if not db_sym or db_sym in seen_syms:
+                                    continue
+                                seen_syms.add(db_sym)
+                                open_px = _safe_float(item.get("OpeningPrice")) or _safe_float(item.get("PrevClosingPrice"))
+                                high_px = _safe_float(item.get("HighPrice"))
+                                low_px = _safe_float(item.get("LowPrice"))
+                                vol = _safe_float(item.get("Volume"))
+                                dt_str = str(item.get("TradeDate") or "")
+                                try:
+                                    tr_dt = datetime.fromisoformat(dt_str.replace("Z", "+00:00"))
+                                    if tr_dt.tzinfo is None:
+                                        tr_dt = tr_dt.replace(tzinfo=timezone.utc)
+                                except Exception:
+                                    tr_dt = now_utc
+                                points.append(
+                                    IngestedMarketPoint(
+                                        symbol=db_sym,
+                                        indicator_name=f"{raw_sym} (Official NGX Tier-1)",
+                                        asset_class="EQUITY",
+                                        market_region="NIGERIA",
+                                        value=round(close_px, 4),
+                                        open_value=round(open_px, 4) if open_px and open_px > 0 else None,
+                                        high_value=round(high_px, 4) if high_px and high_px > 0 else None,
+                                        low_value=round(low_px, 4) if low_px and low_px > 0 else None,
+                                        close_value=round(close_px, 4),
+                                        volume=vol,
+                                        currency_or_unit="NGN",
+                                        reporting_period=tr_dt.strftime("%Y-%m-%d"),
+                                        publication_date=tr_dt,
+                                        effective_date=tr_dt,
+                                        source_code=self.provider_code,
+                                        source_url=self.NGX_EQUITIES_API_URL,
+                                        source_tier="TIER_1_OFFICIAL",
+                                        confidence_score=99.0,
+                                        is_archival_baseline=False,
+                                        data_frequency="DAILY",
+                                        verification_status="VERIFIED",
+                                    )
+                                )
+                except Exception as eq_exc:
+                    logger.info("Official NGX equities REST fetch note: %s", eq_exc)
 
-                        def _extract_html5_rows(tbl_html: str) -> List[List[str]]:
-                            rows_out: List[List[str]] = []
-                            for raw_tr in re.split(r"<tr\b[^>]*>", tbl_html, flags=re.IGNORECASE)[1:]:
-                                raw_cells = re.split(r"<t[dh]\b[^>]*>", raw_tr, flags=re.IGNORECASE)[1:]
-                                cleaned = [
-                                    re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", c)).strip()
-                                    for c in raw_cells
-                                ]
-                                if cleaned:
-                                    rows_out.append(cleaned)
-                            return rows_out
+                # 3. Fallback: AFX Kwayisi NGX Live (only if official NGX REST was unreachable)
+                if not (got_asi and got_equities):
+                    try:
+                        afx_resp = client.get(self.AFX_NGX_URL)
+                        if afx_resp.status_code == 200 and afx_resp.text:
+                            html_text = afx_resp.text
+                            raw_tables = re.findall(
+                                r"<table\b[^>]*>(.*?)</table>",
+                                html_text,
+                                flags=re.IGNORECASE | re.DOTALL,
+                            )
 
-                        # Table 0: ASI Index, YTD, Market Cap
-                        if raw_tables and not got_asi:
-                            t0_rows = _extract_html5_rows(raw_tables[0])
-                            if len(t0_rows) >= 2:
-                                cells = t0_rows[1]
-                                if cells:
-                                    m_asi = re.search(r"([\d,]+\.\d{2})", cells[0])
-                                    m_cap = re.search(r"([\d,]+\.\d{2})", cells[2]) if len(cells) >= 3 else None
+                            def _extract_html5_rows(tbl_html: str) -> List[List[str]]:
+                                rows_out: List[List[str]] = []
+                                for raw_tr in re.split(r"<tr\b[^>]*>", tbl_html, flags=re.IGNORECASE)[1:]:
+                                    raw_cells = re.split(r"<t[dh]\b[^>]*>", raw_tr, flags=re.IGNORECASE)[1:]
+                                    cleaned = [
+                                        re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", c)).strip()
+                                        for c in raw_cells
+                                    ]
+                                    if cleaned:
+                                        rows_out.append(cleaned)
+                                return rows_out
+
+                            if raw_tables and not got_asi:
+                                t0_rows = _extract_html5_rows(raw_tables[0])
+                                if len(t0_rows) >= 2 and t0_rows[1]:
+                                    m_asi = re.search(r"([\d,]+\.\d{2})", t0_rows[1][0])
                                     if m_asi:
                                         asi_val = float(m_asi.group(1).replace(",", ""))
-                                        mcap_tn = float(m_cap.group(1).replace(",", "")) if m_cap else None
                                         if asi_val > 10_000:
                                             got_asi = True
                                             points.append(
@@ -751,7 +868,6 @@ class NGXDataProvider(BaseMarketDataProvider):
                                                     market_region="NIGERIA",
                                                     value=asi_val,
                                                     close_value=asi_val,
-                                                    market_cap=mcap_tn * 1e12 if mcap_tn else None,
                                                     currency_or_unit="INDEX_POINTS",
                                                     reporting_period=now_utc.strftime("%Y-%m-%d"),
                                                     publication_date=now_utc,
@@ -765,59 +881,8 @@ class NGXDataProvider(BaseMarketDataProvider):
                                                     verification_status="VERIFIED",
                                                 )
                                             )
-
-                        # Full listed equities table (typically Table 3 with 50+ rows): Ticker, Name, Volume, Price, Change
-                        equity_tbl = None
-                        for tbl_html in raw_tables:
-                            parsed_rows = _extract_html5_rows(tbl_html)
-                            if len(parsed_rows) >= 20 and len(parsed_rows[1]) >= 5:
-                                equity_tbl = parsed_rows[1:]
-                                break
-
-                        if equity_tbl:
-                            seen_syms = set()
-                            for tds in equity_tbl:
-                                if len(tds) < 5:
-                                    continue
-                                raw_tkr = tds[0].upper().strip()
-                                name = tds[1].strip()
-                                vol = _safe_float(tds[2])
-                                px = _safe_float(tds[3])
-                                chg = _safe_float(tds[4])
-                                if px is None or px <= 0:
-                                    continue
-                                db_sym = self.TICKER_ALIAS_MAP.get(raw_tkr)
-                                if not db_sym and (chg is not None and abs(chg) / max(px, 0.01) >= 0.08):
-                                    db_sym = f"{raw_tkr}.NG"
-                                if not db_sym or db_sym in seen_syms:
-                                    continue
-                                seen_syms.add(db_sym)
-                                open_px = round(px - chg, 4) if (chg is not None and px - chg > 0) else None
-                                points.append(
-                                    IngestedMarketPoint(
-                                        symbol=db_sym,
-                                        indicator_name=f"{name} (NGX Live)",
-                                        asset_class="EQUITY",
-                                        market_region="NIGERIA",
-                                        value=round(px, 4),
-                                        open_value=open_px,
-                                        close_value=round(px, 4),
-                                        volume=vol,
-                                        currency_or_unit="NGN",
-                                        reporting_period=now_utc.strftime("%Y-%m-%d"),
-                                        publication_date=now_utc,
-                                        effective_date=now_utc,
-                                        source_code=self.provider_code,
-                                        source_url=self.AFX_NGX_URL,
-                                        source_tier="TIER_2_INSTITUTIONAL",
-                                        confidence_score=90.0,
-                                        is_archival_baseline=False,
-                                        data_frequency="DAILY",
-                                        verification_status="VERIFIED",
-                                    )
-                                )
-                except Exception as afx_exc:
-                    logger.info("AFX NGX live feed note: %s", afx_exc)
+                    except Exception as afx_exc:
+                        logger.info("AFX NGX fallback note: %s", afx_exc)
         except Exception as exc:
             logger.info("NGX live snapshot fetch note: %s", exc)
         return points

@@ -249,7 +249,8 @@ def generate_verified_report_charts(
     # -------------------------------------------------------------------------
     spx_h = chart_series.get("spx_history") or {}
     ngx_h = chart_series.get("ngx_asi_history") or {}
-    eq_src = spx_h if (len(spx_h.get("values", [])) >= 30 and not spx_h.get("is_archival")) else ngx_h
+    # Prefer live Tier-1 NGX All-Share Index when 30+ live daily sessions are available!
+    eq_src = ngx_h if (len(ngx_h.get("values", [])) >= 30 and not ngx_h.get("is_archival")) else spx_h
     if len(eq_src.get("values", [])) >= 20:
         try:
             vals = pd.Series(eq_src["values"], dtype=float)
@@ -258,7 +259,7 @@ def generate_verified_report_charts(
             ma200 = vals.rolling(200, min_periods=40).mean()
             fig, ax = plt.subplots(figsize=(6.8, 3.0), dpi=180)
             x = np.arange(len(vals))
-            sym_lbl = "S&P 500 Index" if eq_src is spx_h else "NGX All-Share Index (ASI)"
+            sym_lbl = "NGX All-Share Index (ASI)" if eq_src is ngx_h else "S&P 500 Index"
             ax.plot(x, vals, color=CRIMSON, linewidth=1.7, label=sym_lbl)
             if ma50.notna().any():
                 ax.plot(x, ma50, color=AMBER, linewidth=1.3, label="50-Day MA")
@@ -269,9 +270,9 @@ def generate_verified_report_charts(
             ax.set_xticklabels(dts[::step], rotation=28, ha="right", fontsize=7)
             _apply_institutional_style(
                 ax,
-                f"{sym_lbl} & Technical Moving Averages ({dts[0]} to {dts[-1]})",
+                f"{sym_lbl} & Moving Averages ({dts[0]} to {dts[-1]})",
                 "Index Points",
-                f"Source: {'FMP Institutional EOD Feed' if eq_src is spx_h else 'NGX Public Market Feed'} | Period: {dts[0]}–{dts[-1]} | Basis: Daily Close + SMA-50 / SMA-200",
+                f"Source: {'Official NGX Tier-1 REST API' if eq_src is ngx_h else 'Yahoo Finance / FMP EOD'} | Period: {dts[0]}–{dts[-1]} | Basis: Daily Close + SMA-50 / SMA-200",
             )
             ax.legend(loc="upper left", fontsize=7.2, frameon=False)
             fig.tight_layout(rect=[0, 0.05, 1, 1])
